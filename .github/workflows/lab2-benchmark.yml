@@ -1,0 +1,77 @@
+name: Lab 2 — PostgreSQL vs SQLite (team of 3)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'database-benchmark-12/source-parts/**'
+      - '.github/workflows/lab2-benchmark.yml'
+
+jobs:
+  full-benchmark:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: parceltrack
+          POSTGRES_USER: benchmark
+          POSTGRES_HOST_AUTH_METHOD: trust
+          TZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U benchmark -d parceltrack"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      POSTGRES_DSN: postgresql://benchmark@localhost:5432/parceltrack
+      BENCHMARK_SEED: '20261209'
+      RESULTS_DIR: results
+      DATA_DIR: data
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reconstruct source archive
+        run: |
+          cat database-benchmark-12/source-parts/part-*.txt > /tmp/db-benchmark-source.b64
+          base64 --decode /tmp/db-benchmark-source.b64 > /tmp/db-benchmark-source.tar.xz
+          tar -xJf /tmp/db-benchmark-source.tar.xz -C .
+      - name: Install dependencies
+        working-directory: database-benchmark-12
+        run: python -m pip install -r requirements.txt
+      - name: Unit tests
+        working-directory: database-benchmark-12
+        run: python -m unittest discover -s tests -v
+      - name: Full PostgreSQL + SQLite benchmark
+        working-directory: database-benchmark-12
+        run: python -m parceltrack_benchmark.run --mode full
+      - name: Assert full team matrix
+        working-directory: database-benchmark-12
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          m = json.loads(Path('results/manifest.json').read_text())
+          assert m['mode'] == 'full', m
+          assert m['actual_combinations'] == 64, m
+          assert m['raw_measurements'] == 448, m
+          assert m['validated_result_sets'] == 64, m
+          assert m['all_validations_passed'], m
+          assert m['environment']['postgresql'], m
+          assert len(list(Path('results/plans').glob('*.txt'))) == 32
+          print('PASS: full PostgreSQL + SQLite matrix 64/448')
+          PY
+      - name: Upload final experiment outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: parceltrack-database-benchmark-full-results
+          path: |
+            database-benchmark-12/results/
+            database-benchmark-12/data/*_manifest.json
+          if-no-files-found: error
+          retention-days: 30
