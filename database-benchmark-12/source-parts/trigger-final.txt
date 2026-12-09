@@ -1,0 +1,1 @@
+Trigger final PDF validation after applying report patch.

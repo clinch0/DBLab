@@ -1,0 +1,1 @@
+Trigger benchmark after enabling compact report patch step.
